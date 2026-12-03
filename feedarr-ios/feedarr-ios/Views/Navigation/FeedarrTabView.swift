@@ -89,6 +89,9 @@ struct FeedarrTabView: View {
             FeedarrLibraryView(manager: manager, syncStatus: syncStatus, isVisible: selectedTab == .main(.library))
         case .stats:
             FeedarrStatsView(manager: manager, isVisible: selectedTab == .main(.stats))
+        case .torrents:
+            FeedarrTorrentsView(manager: qbittorrentSources,
+                               isVisible: selectedTab == .main(.torrents) && configuration.isVisible(.torrents) && !showingSettings)
         }
     }
 

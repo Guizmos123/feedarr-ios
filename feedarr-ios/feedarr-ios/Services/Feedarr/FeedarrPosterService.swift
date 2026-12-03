@@ -23,6 +23,7 @@ final class FeedarrPosterService {
     @ObservationIgnored private let credentialsStore: any FeedarrCredentialsStoring
     @ObservationIgnored private let transport: any FeedarrHTTPTransport
     @ObservationIgnored private let cache = NSCache<NSString, UIImage>()
+    @ObservationIgnored private var catalogueRevision: UUID
     @ObservationIgnored private var revision: UUID
     @ObservationIgnored private var downloads: [String: Download] = [:]
     @ObservationIgnored private var images: [String: ImageFlight] = [:]
@@ -45,18 +46,23 @@ final class FeedarrPosterService {
         credentialsStore = FeedarrCredentialsStore()
         transport = URLSessionFeedarrTransport()
         revision = sources.configurationRevision
+        catalogueRevision = sources.catalogueRevision
         cache.totalCostLimit = Self.memoryCacheLimit
         cache.countLimit = 150
         observeSource()
     }
 
     func image(for release: FeedarrRelease, maximumPixelSize: Int = 1200) async throws -> UIImage {
+        try await image(posterURL: release.posterUrl, maximumPixelSize: maximumPixelSize)
+    }
+
+    func image(posterURL: String?, maximumPixelSize: Int = 1200) async throws -> UIImage {
         try Task.checkCancellation()
         refreshConfiguration()
         guard let source = sources.source else { throw FeedarrPosterError.sourceNotConfigured }
         guard sources.loadError == nil else { throw FeedarrPosterError.credentialsUnavailable }
         let configuration = sources.configurationRevision
-        let url = try Self.resolvePosterURL(release.posterUrl, source: source)
+        let url = try Self.resolvePosterURL(posterURL, source: source)
         let pixels = min(max(maximumPixelSize, 1), 1200)
         let cachedKey = generation.uuidString + ":" + source.id.uuidString + ":" + url.absoluteString + ":" + String(pixels)
         if let image = cache.object(forKey: cachedKey as NSString) { return image }
@@ -204,8 +210,9 @@ final class FeedarrPosterService {
     }
 
     private func refreshConfiguration() {
-        guard revision != sources.configurationRevision else { return }
+        guard revision != sources.configurationRevision || catalogueRevision != sources.catalogueRevision else { return }
         revision = sources.configurationRevision
+        catalogueRevision = sources.catalogueRevision
         invalidate()
     }
 
@@ -227,6 +234,7 @@ final class FeedarrPosterService {
     private func observeSource() {
         withObservationTracking {
             _ = sources.configurationRevision
+            _ = sources.catalogueRevision
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }

@@ -187,12 +187,19 @@ nonisolated struct FeedarrHTTPClient: Sendable {
         try await response(pathComponents: pathComponents, queryItems: [], downloading: true)
     }
 
+    func sendResponse(pathComponents: [String], method: String, body: Data?) async throws -> (Data, HTTPURLResponse) {
+        try await response(pathComponents: pathComponents, queryItems: [], downloading: false, method: method, body: body)
+    }
+
     @concurrent
-    private func response(pathComponents: [String], queryItems: [URLQueryItem], downloading: Bool) async throws -> (Data, HTTPURLResponse) {
+    private func response(pathComponents: [String], queryItems: [URLQueryItem], downloading: Bool, method: String = "GET", body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
         if Task.isCancelled { throw FeedarrHTTPError.cancelled }
         let url = try endpointURL(pathComponents: pathComponents, queryItems: queryItems)
         var request = URLRequest(url: url)
-        request.httpMethod = "GET"
+        request.httpMethod = method
+        if method != "GET" { request.setValue("1", forHTTPHeaderField: "X-Feedarr-Request") }
+        request.httpBody = body
+        if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         request.timeoutInterval = timeout
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue(downloading ? "application/x-bittorrent, application/octet-stream" : "application/json", forHTTPHeaderField: "Accept")

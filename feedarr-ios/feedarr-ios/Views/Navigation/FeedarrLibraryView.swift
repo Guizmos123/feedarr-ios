@@ -7,6 +7,14 @@ struct FeedarrLibraryView: View {
     @State private var model: FeedarrReleasesModel?
     @State private var posterService: FeedarrPosterService?
     @State private var selection: FeedarrReleaseSelection?
+    @State private var posterAction: PosterAction?
+
+    private struct PosterAction: Identifiable {
+        let selection: FeedarrPosterSelection
+        let entryPoint: FeedarrManualPosterView.EntryPoint
+        var id: UUID { selection.id }
+    }
+
     @State private var showingSearch = false
     @State private var showingFilters = false
     @State private var optionsDetent: PresentationDetent = .medium
@@ -30,7 +38,16 @@ struct FeedarrLibraryView: View {
                         selection = FeedarrReleaseSelection(
                             release: release, configurationRevision: manager.configurationRevision)
                     },
-                    onRefresh: { await refresh(model) }
+                    onRefresh: { await refresh(model) },
+                    onPosterAction: { release, entryPoint in
+                        guard posterAction == nil, selection == nil, model.isCurrentConfiguration,
+                              manager.loadError == nil, release.posterUrl?.isEmpty != false,
+                              let source = manager.source else { return }
+                        posterAction = PosterAction(
+                            selection: FeedarrPosterSelection(release: release, source: source,
+                                                              configurationRevision: manager.configurationRevision),
+                            entryPoint: entryPoint)
+                    }
                 )
             } else {
                 ProgressView("Chargement de la librairie…")
@@ -61,10 +78,24 @@ struct FeedarrLibraryView: View {
                                        unifiedCategory: category?.rawValue, cursor: cursor)
             }
         }
-        .onChange(of: manager.configurationRevision) { selection = nil }
+        .onChange(of: manager.configurationRevision) { selection = nil; posterAction = nil }
         .sheet(item: $selection) { selection in
             if let posterService {
                 FeedarrReleaseDetailSheet(selection: selection, posterService: posterService, manager: manager)
+            }
+        }
+        .sheet(item: $posterAction) { action in
+            NavigationStack {
+                if action.selection.matches(source: manager.source, revision: manager.configurationRevision) {
+                    FeedarrManualPosterView(selection: action.selection, manager: manager, entryPoint: action.entryPoint) {
+                        guard action.selection.matches(source: manager.source, revision: manager.configurationRevision),
+                              manager.loadError == nil else { return }
+                        await model?.refresh()
+                    }
+                } else {
+                    ContentUnavailableView("Serveur modifié", systemImage: "server.rack")
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { posterAction = nil } } }
+                }
             }
         }
         .sheet(isPresented: $showingFilters) {

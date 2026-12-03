@@ -29,7 +29,7 @@ final class FeedarrAppSecurity {
     func connect(_ scene: UIWindowScene) {
         guard shields[scene.session.persistentIdentifier] == nil else { return }
         let window = UIWindow(windowScene: scene)
-        window.frame = scene.coordinateSpace.bounds
+        window.frame = scene.effectiveGeometry.coordinateSpace.bounds
         window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.alert.rawValue + 1)
         window.backgroundColor = .systemBackground
         let controller = UIHostingController(rootView: FeedarrLockScreen(security: self))
@@ -55,7 +55,7 @@ final class FeedarrAppSecurity {
         connect(scene)
         shields[scene.session.persistentIdentifier]?.active = false
         isForegroundActive = shields.values.contains { $0.active }
-        // Synchronous opaque cover, including when app locking is disabled.
+        // Synchronous opaque cover while app locking is enabled.
         // Do not invalidate LAContext here: its system prompt can cause inactivity.
         updateShields()
     }
@@ -172,7 +172,7 @@ final class FeedarrAppSecurity {
 
     private func updateShields() {
         for shield in shields.values {
-            let protect = !shield.active || (isEnabled && isLocked)
+            let protect = isEnabled && (!shield.active || isLocked)
             if protect {
                 // Never make this window key: navigation, sheets and keyboard ownership survive.
                 shield.window.isHidden = false

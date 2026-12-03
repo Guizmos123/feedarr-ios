@@ -51,10 +51,10 @@ final class QBittorrentSourcesManager {
     @ObservationIgnored private var persistenceUnavailable = false
     @ObservationIgnored private var sessions: [UUID: QBittorrentSession] = [:]
 
-    init(persistence: any QBittorrentSourcePersisting = UserDefaultsQBittorrentSourcePersistence(),
-         credentialsStore: any QBittorrentCredentialsStoring = QBittorrentCredentialsStore()) {
-        self.persistence = persistence
-        self.credentialsStore = credentialsStore
+    init(persistence: (any QBittorrentSourcePersisting)? = nil,
+         credentialsStore: (any QBittorrentCredentialsStoring)? = nil) {
+        self.persistence = persistence ?? UserDefaultsQBittorrentSourcePersistence()
+        self.credentialsStore = credentialsStore ?? QBittorrentCredentialsStore()
         do { try reload() } catch { /* reload preserves a non-sensitive error. */ }
     }
 

@@ -5,12 +5,15 @@ import Observation
 @Observable
 final class FeedarrStatsModel {
     private(set) var revision: UUID
+    private(set) var posters: FeedarrPosterStats?
     private(set) var status: FeedarrSystemStatus?
     private(set) var summary: FeedarrStatsSummary?
     private(set) var releases: FeedarrStatsReleases?
     private(set) var overviews: [Int: FeedarrStatsOverview] = [:]
+    private(set) var missingPosterIncreases: [Int: Bool] = [:]
     private(set) var errors: [String: String] = [:]
     private(set) var isLoading = false
+    @ObservationIgnored private var catalogueRevision: UUID
     @ObservationIgnored private let manager: FeedarrSourcesManager
     @ObservationIgnored private let api: FeedarrAPIClient
     @ObservationIgnored private var expirations: [String: Date] = [:]
@@ -22,14 +25,21 @@ final class FeedarrStatsModel {
         self.manager = manager
         api = FeedarrAPIClient(sources: manager)
         revision = manager.configurationRevision
+        catalogueRevision = manager.catalogueRevision
     }
 
-    func load(days: Int, force: Bool = false) async {
+    func load(days: Int, force: Bool = false, includePosters: Bool = false) async {
         cancel()
         if revision != manager.configurationRevision {
             revision = manager.configurationRevision
-            status = nil; summary = nil; releases = nil; overviews = [:]
+            posters = nil; status = nil; summary = nil; releases = nil; overviews = [:]
+            missingPosterIncreases = [:]
             errors = [:]; expirations = [:]; retryAfter = [:]
+        }
+        // Library mutations must bypass the metrics cache on the next Stats load.
+        if catalogueRevision != manager.catalogueRevision {
+            catalogueRevision = manager.catalogueRevision
+            invalidatePosterMetrics()
         }
         guard manager.source != nil, manager.loadError == nil else { return }
         let id = token
@@ -38,6 +48,16 @@ final class FeedarrStatsModel {
         let flight = Task { [weak self] in
             guard let self else { return }
             defer { if self.token == id { self.isLoading = false; self.task = nil } }
+            // Only the Posters detail requests this complementary snapshot.
+            if includePosters && self.shouldFetch("posters", force: force) {
+                do {
+                    let value = try await self.api.posterStats()
+                    guard self.accepts(id) else { return }
+                    self.posters = value
+                    self.succeeded("posters")
+                } catch { if self.accepts(id) { self.failed("posters", error) } }
+            }
+            guard self.accepts(id) else { return }
             // Sequential requests limit bursts against the stats-heavy rate limiter.
             if self.shouldFetch("summary", force: force) {
                 do {
@@ -61,6 +81,7 @@ final class FeedarrStatsModel {
                 do {
                     let value = try await self.api.statsFeedarr(days: days)
                     guard self.accepts(id) else { return }
+                    self.recordMissingPosters(value, days: days)
                     self.overviews[days] = value
                     self.succeeded(periodKey)
                 } catch { if self.accepts(id) { self.failed(periodKey, error) } }
@@ -79,11 +100,32 @@ final class FeedarrStatsModel {
         await withTaskCancellationHandler { await flight.value } onCancel: { flight.cancel() }
     }
 
+    func invalidatePosterMetrics() {
+        for key in Array(expirations.keys) where key == "posters" || key == "summary" || key == "releases" || key.hasPrefix("feedarr-") {
+            expirations[key] = nil
+        }
+    }
+
     func cancel() {
         token = UUID()
         task?.cancel()
         task = nil
         isLoading = false
+    }
+
+    private func recordMissingPosters(_ overview: FeedarrStatsOverview, days: Int) {
+        missingPosterIncreases[days] = nil
+        guard let source = manager.source,
+              let total = overview.releasesCount, let withPoster = overview.releasesWithPoster,
+              total >= 0, withPoster >= 0, withPoster <= total else { return }
+        // Global counts, independent of the chart period. Keep the last real sample
+        // across view/app lifetimes, isolated by server identity and normalized URL.
+        let key = "feedarr.stats.missingPosters.\(source.id.uuidString).\(source.serverURL.absoluteString)"
+        let count = total - withPoster
+        if let previous = UserDefaults.standard.object(forKey: key) as? Int, previous != count {
+            missingPosterIncreases[days] = count > previous
+        }
+        UserDefaults.standard.set(count, forKey: key)
     }
 
     private func accepts(_ id: UUID) -> Bool {

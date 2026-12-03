@@ -16,6 +16,7 @@ struct FeedarrReleasesView: View {
     @Binding var isSearchPresented: Bool
     var onSelectRelease: ((FeedarrRelease) -> Void)? = nil
     var onRefresh: (@MainActor @Sendable () async -> Void)? = nil
+    var onPosterAction: ((FeedarrRelease, FeedarrManualPosterView.EntryPoint) -> Void)? = nil
     @FocusState private var searchFocused: Bool
     @AppStorage(FeedarrDisplayMode.storageKey) private var layout: FeedarrDisplayMode = .grid
     @AppStorage("feedarrReleasesRowStyle") private var rowStyle: FeedarrReleaseRowStyle = .regular
@@ -84,6 +85,14 @@ struct FeedarrReleasesView: View {
                                     FeedarrReleaseCard(release: release, posterService: posterService, onSelectRelease: onSelectRelease, showsInformation: showsInformation)
                                 } else {
                                     FeedarrReleaseRow(release: release, posterService: posterService, style: rowStyle, onSelectRelease: onSelectRelease)
+                                }
+                            }
+                            .contextMenu {
+                                if release.posterUrl?.isEmpty != false, let onPosterAction {
+                                    Button("Renommer", systemImage: "pencil") { onPosterAction(release, .rename) }
+                                    Button("Rechercher un poster", systemImage: "photo.badge.magnifyingglass") {
+                                        onPosterAction(release, .search)
+                                    }
                                 }
                             }
                             .onAppear { model.itemAppeared(release.id) }

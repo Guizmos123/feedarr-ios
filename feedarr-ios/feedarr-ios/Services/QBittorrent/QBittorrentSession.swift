@@ -92,6 +92,7 @@ actor QBittorrentSession {
     private var invalidated = false
     private var busy = false
     private var authenticationBlocked = false
+    private var verifiedVersions: QBittorrentServerVersions?
 
     init(baseURL: URL, credentials: QBittorrentCredentials,
          transport: any QBittorrentHTTPTransport = QBittorrentURLSessionTransport(),
@@ -138,7 +139,66 @@ actor QBittorrentSession {
         let application = try await request(path: ["app", "version"])
         let api = try await request(path: ["app", "webapiVersion"])
         try checkValidity()
-        return try QBittorrentServerVersions(application: application.0, api: api.0)
+        let versions = try QBittorrentServerVersions(application: application.0, api: api.0)
+        verifiedVersions = versions
+        return versions
+    }
+
+    /// No provenance filter: maindata contains every torrent in this WebUI session.
+    func mainData(rid: Int) async throws -> QBittorrentMainDataPayload {
+        guard rid >= 0 else { throw QBittorrentError.invalidResponse }
+        if verifiedVersions == nil { _ = try await versions() }
+        guard !busy else { throw QBittorrentError.loginThrottled }
+        busy = true
+        defer { busy = false }
+        try checkValidity()
+        guard !authenticationBlocked else { throw QBittorrentError.authenticationFailed }
+        do {
+            return try await readMainData(rid: rid)
+        } catch QBittorrentError.accessDenied {
+            // One reconnect only. A new login always requests a full snapshot.
+            cookies = []
+            try await login()
+            do {
+                _ = try await readVersions()
+                return try await readMainData(rid: 0)
+            } catch {
+                if (error as? QBittorrentError) == .accessDenied {
+                    authenticationBlocked = true
+                    cookies = []
+                }
+                throw error
+            }
+        }
+    }
+
+    private func readMainData(rid: Int) async throws -> QBittorrentMainDataPayload {
+        let result = try await request(path: ["sync", "maindata"],
+            queryItems: [URLQueryItem(name: "rid", value: String(rid))],
+            maximumBytes: 32 * 1024 * 1024, accept: "application/json")
+        return QBittorrentMainDataPayload(data: result.0, requestedRID: rid)
+    }
+
+    /// Mutations are deliberately never retried, including on 403 or an ambiguous transport failure.
+    func perform(_ action: QBittorrentTorrentAction, hash: String) async throws {
+        let form = try action.form(hash: hash)
+        if verifiedVersions == nil { _ = try await versions() }
+        guard !busy else { throw QBittorrentError.operationInProgress }
+        busy = true
+        defer { busy = false }
+        try checkValidity()
+        guard !authenticationBlocked else { throw QBittorrentError.authenticationFailed }
+        guard let versions = verifiedVersions else { throw QBittorrentError.incompatibleServer }
+        do {
+            let (data, _) = try await request(path: ["torrents", action.endpoint(versions: versions)],
+                                            form: form, acceptsNoContent: true)
+            guard data.isEmpty || String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "Ok." else {
+                throw QBittorrentError.invalidResponse
+            }
+        } catch QBittorrentError.httpStatus(404) {
+            // Do not probe an alternative mutating endpoint after a failed command.
+            throw QBittorrentError.unsupportedTorrentAction
+        }
     }
 
     private func login() async throws {
@@ -149,8 +209,12 @@ actor QBittorrentSession {
             cookies = []
             let (data, response) = try await request(path: ["auth", "login"], form: [
                 ("username", credentials.username), ("password", credentials.password)
-            ])
-            guard String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "Ok." else {
+            ], acceptsNoContent: true)
+            // Legacy WebUI returns 200 / Ok.; recent versions return an empty 204.
+            // Neither status alone proves authentication: require cookies and authenticated version probes.
+            let successfulLogin = response.statusCode == 204 ? data.isEmpty :
+                String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "Ok."
+            guard successfulLogin else {
                 throw QBittorrentError.authenticationFailed
             }
             let headers = response.allHeaderFields.reduce(into: [String: String]()) { result, entry in
@@ -178,14 +242,21 @@ actor QBittorrentSession {
         }
     }
 
-    private func request(path: [String], form: [(String, String)]? = nil) async throws -> (Data, HTTPURLResponse) {
+    private func request(path: [String], form: [(String, String)]? = nil,
+                         queryItems: [URLQueryItem] = [], maximumBytes: Int = 4096,
+                         accept: String = "text/plain", acceptsNoContent: Bool = false) async throws -> (Data, HTTPURLResponse) {
         try checkValidity()
-        let url = (["api", "v2"] + path).reduce(baseURL) { $0.appendingPathComponent($1) }
+        let endpoint = (["api", "v2"] + path).reduce(baseURL) { $0.appendingPathComponent($1) }
+        guard var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else {
+            throw QBittorrentError.invalidURL
+        }
+        if !queryItems.isEmpty { components.queryItems = queryItems }
+        guard let url = components.url else { throw QBittorrentError.invalidURL }
         var request = URLRequest(url: url)
         request.httpMethod = form == nil ? "GET" : "POST"
         request.timeoutInterval = 15
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue("text/plain", forHTTPHeaderField: "Accept")
+        request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue(QBittorrentServerURL.origin(baseURL), forHTTPHeaderField: "Origin")
         request.setValue(baseURL.absoluteString + "/", forHTTPHeaderField: "Referer")
         let applicable = cookies.filter {
@@ -204,15 +275,19 @@ actor QBittorrentSession {
             }.joined(separator: "&").utf8)
             request.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
         }
-        let result = try await transport.data(for: request, maximumBytes: 4096)
+        let result = try await transport.data(for: request, maximumBytes: maximumBytes)
         try checkValidity()
-        guard result.0.count <= 4096 else { throw QBittorrentError.responseTooLarge }
+        guard result.0.count <= maximumBytes else { throw QBittorrentError.responseTooLarge }
         guard result.1.url == url, !(300...399).contains(result.1.statusCode) else {
             throw QBittorrentError.redirectForbidden
         }
         switch result.1.statusCode {
         case 200: return result
+        case 204 where acceptsNoContent: return result
         case 401, 403: throw QBittorrentError.accessDenied
+        case 429:
+            throw QBittorrentError.rateLimited(retryAfterSeconds:
+                result.1.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init))
         default: throw QBittorrentError.httpStatus(result.1.statusCode)
         }
     }

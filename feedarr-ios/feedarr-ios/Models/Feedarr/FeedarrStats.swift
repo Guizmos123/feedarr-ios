@@ -53,3 +53,10 @@ nonisolated struct FeedarrStatsReleases: Decodable, Sendable {
 nonisolated struct FeedarrSystemStatus: Decodable, Sendable {
     let lastSyncAtTs: Int64?
 }
+
+// GET /api/posters/stats is a current snapshot, not a coverage history.
+nonisolated struct FeedarrPosterStats: Decodable, Sendable {
+    let missingTotal: Int?
+    let missingActionable: Int?
+    let lastChangeTs: Int64?
+}

@@ -11,15 +11,15 @@ import SwiftUI
 struct FeedarrPosterView: View {
     let release: FeedarrRelease
     let service: FeedarrPosterService
-    var aspectRatio: CGFloat = 2.0 / 3.0
+    let cornerRadius: CGFloat
+    private let aspectRatio: CGFloat = 2.0 / 3.0
     @Environment(\.feedarrPosterDisplayWidth) private var displayWidth
     @Environment(\.displayScale) private var displayScale
     @Environment(\.feedarrPosterAvailability) private var availabilityReporter
 
     private var maximumPixelSize: Int {
-        guard let width = displayWidth, width.isFinite, width > 0,
-              aspectRatio.isFinite, aspectRatio > 0 else { return 1200 }
-        let pixels = width * max(1, 1 / aspectRatio) * displayScale
+        guard let width = displayWidth, width.isFinite, width > 0 else { return 1200 }
+        let pixels = width * (1 / aspectRatio) * displayScale
         return Int(min(max(ceil(pixels), 1), 1200))
     }
 
@@ -44,17 +44,23 @@ struct FeedarrPosterView: View {
 
     var body: some View {
         Color.secondary.opacity(0.12)
-            .aspectRatio(aspectRatio > 0 && aspectRatio.isFinite ? aspectRatio : 2.0 / 3.0, contentMode: .fit)
+            .aspectRatio(aspectRatio, contentMode: .fit)
+            // Derive the height from the available width, including in lazy stacks.
+            .fixedSize(horizontal: false, vertical: true)
             .overlay {
                 if let image, loadedGeneration == service.generation {
-                    image.resizable().scaledToFill()
+                    GeometryReader { geometry in
+                        image.resizable()
+                            .scaledToFill()
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                    }
                 } else {
                     Image(systemName: failed ? "photo.badge.exclamationmark" : "photo")
                         .font(.title2)
                         .foregroundStyle(.secondary)
                 }
             }
-            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
             .accessibilityHidden(true)
             .task(id: LoadID(releaseID: release.id, posterURL: release.posterUrl, generation: service.generation, pixels: maximumPixelSize)) {
                 let requestedPixels = maximumPixelSize

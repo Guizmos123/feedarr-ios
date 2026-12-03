@@ -78,6 +78,14 @@ final class UserDefaultsFeedarrSourcePersistence: FeedarrSourcePersisting {
 @MainActor
 @Observable
 final class FeedarrSourcesManager {
+    /// Content invalidation is independent of server/credential identity.
+    private(set) var catalogueRevision = UUID()
+
+    func invalidateCatalogue(expectedConfiguration: UUID) {
+        guard configurationRevision == expectedConfiguration else { return }
+        catalogueRevision = UUID()
+    }
+
     private(set) var sources: [FeedarrSource] = []
     private(set) var activeSourceID: UUID?
     var source: FeedarrSource? { sources.first { $0.id == activeSourceID } }

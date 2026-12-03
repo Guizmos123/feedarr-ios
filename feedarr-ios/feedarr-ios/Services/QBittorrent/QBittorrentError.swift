@@ -6,6 +6,8 @@ nonisolated enum QBittorrentError: Error, LocalizedError, Equatable, Sendable {
     case authenticationFailed, accessDenied, loginThrottled, incompatibleServer
     case redirectForbidden, responseTooLarge, invalidResponse, obsoleteResponse
     case httpStatus(Int)
+    case rateLimited(retryAfterSeconds: Int?)
+    case invalidTorrentHash, torrentUnavailable, operationInProgress, unsupportedTorrentAction, staleTorrentData
 
     var errorDescription: String? {
         switch self {
@@ -26,6 +28,12 @@ nonisolated enum QBittorrentError: Error, LocalizedError, Equatable, Sendable {
         case .responseTooLarge, .invalidResponse: "La WebUI a renvoyé une réponse invalide ou trop volumineuse."
         case .obsoleteResponse: "La configuration a changé pendant la connexion. Testez-la à nouveau."
         case .httpStatus(let code): "La WebUI a renvoyé le statut HTTP \(code)."
+        case .rateLimited: "La WebUI limite les requêtes. La synchronisation reprendra après temporisation."
+        case .invalidTorrentHash: "L’identifiant du torrent est invalide."
+        case .torrentUnavailable: "Ce torrent n’est plus disponible sur le serveur d’origine."
+        case .operationInProgress: "Une opération est déjà en cours."
+        case .unsupportedTorrentAction: "Cette commande n’est pas disponible sur cette version de la WebUI."
+        case .staleTorrentData: "Les données du torrent ne sont plus à jour. Attendez la prochaine synchronisation avant d’agir."
         }
     }
 

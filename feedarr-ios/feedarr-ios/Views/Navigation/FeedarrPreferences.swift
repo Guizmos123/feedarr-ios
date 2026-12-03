@@ -40,13 +40,14 @@ enum FeedarrNavigationPreferences {
 
 // Stable IDs are shared by persistence, the settings rows and TabView.
 enum FeedarrMainTab: String, CaseIterable, Identifiable {
-    case top, library, stats
+    case top, library, stats, torrents
     var id: String { rawValue }
     var title: String {
         switch self {
         case .top: "Top"
         case .library: "Librairie"
         case .stats: "Stats"
+        case .torrents: "Torrents"
         }
     }
     var symbol: String {
@@ -54,13 +55,14 @@ enum FeedarrMainTab: String, CaseIterable, Identifiable {
         case .top: "flame"
         case .library: "square.grid.2x2"
         case .stats: "chart.bar"
+        case .torrents: "arrow.down.circle"
         }
     }
 }
 
 struct FeedarrTabConfiguration: RawRepresentable, Equatable {
     static let storageKey = "feedarr.navigation.tabs"
-    static let defaultValue = Self(rawValue: "top:1,library:1,stats:1")
+    static let defaultValue = Self(rawValue: "top:1,library:1,stats:1,torrents:1")
     private(set) var order: [FeedarrMainTab]
     private var hidden: Set<FeedarrMainTab>
 

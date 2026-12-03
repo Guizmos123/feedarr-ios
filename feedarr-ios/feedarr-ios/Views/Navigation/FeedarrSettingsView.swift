@@ -87,22 +87,7 @@ struct FeedarrSettingsView: View {
     }
 
     private var sourcesSettings: some View {
-        List {
-            Section {
-                NavigationLink {
-                    FeedarrServersView(manager: manager)
-                } label: {
-                    Label("Feedarr", systemImage: "server.rack")
-                }
-                NavigationLink {
-                    QBittorrentServersView(manager: qbittorrentSources)
-                } label: {
-                    Label("qBittorrent", systemImage: "server.rack")
-                }
-            }
-        }
-        .navigationTitle("Sources")
-        .navigationBarTitleDisplayMode(.inline)
+        FeedarrSourcesView(manager: manager, qbittorrentSources: qbittorrentSources)
     }
 
     private var appName: String {

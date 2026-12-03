@@ -59,6 +59,7 @@ final class FeedarrTopModel {
 
     @ObservationIgnored private let sources: FeedarrSourcesManager
     @ObservationIgnored private let loadTop: LoadTop
+    @ObservationIgnored private var catalogueRevision: UUID
     @ObservationIgnored private var revision: UUID
     @ObservationIgnored private var consumers: Set<UUID> = []
     @ObservationIgnored private var usesSharedConsumers = false
@@ -70,6 +71,7 @@ final class FeedarrTopModel {
         self.sources = sources
         self.loadTop = loadTop
         revision = sources.configurationRevision
+        catalogueRevision = sources.catalogueRevision
         observeConfiguration()
     }
 
@@ -101,7 +103,7 @@ final class FeedarrTopModel {
     var configurationRevision: UUID { revision }
 
     var currentResponse: FeedarrTopResponse? {
-        sources.configurationRevision == revision ? response : nil
+        sources.configurationRevision == revision && sources.catalogueRevision == catalogueRevision ? response : nil
     }
 
     func setVisible(_ visible: Bool) {
@@ -182,8 +184,9 @@ final class FeedarrTopModel {
     }
 
     private func synchronizeConfiguration(reload: Bool = true) {
-        guard revision != sources.configurationRevision else { return }
+        guard revision != sources.configurationRevision || catalogueRevision != sources.catalogueRevision else { return }
         revision = sources.configurationRevision
+        catalogueRevision = sources.catalogueRevision
         cancelRequest()
         response = nil
         failure = nil
@@ -193,6 +196,7 @@ final class FeedarrTopModel {
     private func observeConfiguration() {
         withObservationTracking {
             _ = sources.configurationRevision
+            _ = sources.catalogueRevision
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }

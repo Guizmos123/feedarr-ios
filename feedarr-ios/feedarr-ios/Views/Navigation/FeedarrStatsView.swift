@@ -69,6 +69,29 @@ struct FeedarrStatsView: View {
             if let source = manager.source { LabeledContent("Serveur", value: source.name) }
             number("Releases totales", overview?.releasesCount ?? currentModel?.summary?.releasesCount)
             number("Releases avec poster associé", overview?.releasesWithPoster ?? currentModel?.releases?.withPoster)
+            NavigationLink {
+                if let model = currentModel {
+                    FeedarrPostersView(manager: manager, model: model, days: days)
+                }
+            } label: {
+                LabeledContent("Releases sans poster") {
+                    if let total = overview?.releasesCount ?? currentModel?.summary?.releasesCount,
+                       let withPoster = overview?.releasesWithPoster ?? currentModel?.releases?.withPoster,
+                       total >= 0, withPoster >= 0, withPoster <= total {
+                        HStack(spacing: 6) {
+                            Text((total - withPoster).formatted()).foregroundStyle(.primary)
+                            if let increased = currentModel?.missingPosterIncreases[days] {
+                                Text(increased ? "↑" : "↓")
+                                    .foregroundStyle(increased ? Color.red : Color.green)
+                                    .accessibilityLabel(increased ? "En hausse" : "En baisse")
+                            }
+                        }
+                    } else {
+                        Text("Indisponible")
+                    }
+                }
+            }
+            .disabled(currentModel == nil)
             if let percent = overview?.matchingPercent ?? currentModel?.summary?.matchingPercent {
                 LabeledContent("Couverture des posters") {
                     Text("\(percent) %")
@@ -376,5 +399,125 @@ private struct FeedarrActivityHistoryView: View {
         case .magnetCopied: return "Téléchargement · magnet copié"
         case .unknown, nil: return "Téléchargement · résultat inconnu / en cours"
         }
+    }
+}
+
+private struct FeedarrPostersView: View {
+    let manager: FeedarrSourcesManager
+    let model: FeedarrStatsModel
+    let days: Int
+
+    private var current: FeedarrStatsModel? {
+        guard model.revision == manager.configurationRevision, manager.loadError == nil,
+              manager.source != nil else { return nil }
+        return model
+    }
+    private var total: Int? {
+        current?.overviews[days]?.releasesCount ?? current?.summary?.releasesCount
+    }
+    private var withPoster: Int? {
+        current?.overviews[days]?.releasesWithPoster ?? current?.releases?.withPoster
+    }
+    private var counts: (total: Int, withPoster: Int, missing: Int)? {
+        guard let total, let withPoster, total >= 0, withPoster >= 0, withPoster <= total else { return nil }
+        return (total, withPoster, total - withPoster)
+    }
+    private var missing: Int? { counts?.missing ?? current?.posters?.missingTotal }
+
+    var body: some View {
+        List {
+            if let error = manager.loadError {
+                Section("Serveur") { Text(error.localizedDescription).foregroundStyle(.secondary) }
+            } else if manager.source == nil {
+                Section("Serveur") { Text("Sélectionnez un serveur Feedarr dans Réglages.") }
+            } else {
+                Section {
+                    LabeledContent("Serveur", value: manager.source?.name ?? "Indisponible")
+                    number("Releases totales", total)
+                    number("Avec poster associé", withPoster)
+                    number("Sans poster", missing)
+                    LabeledContent("Taux de couverture") {
+                        if let counts, counts.total > 0 {
+                            Text((Double(counts.withPoster) / Double(counts.total)).formatted(.percent.precision(.fractionLength(1))))
+                        } else {
+                            Text(counts?.total == 0 ? "Aucune release" : "Indisponible")
+                        }
+                    }
+                } header: {
+                    Text("Couverture actuelle")
+                } footer: {
+                    Text("Releases avec poster associé, indépendamment de la période choisie dans Stats. Cache mémoire : 5 minutes.")
+                }
+                Section("Répartition") {
+                    if let counts, counts.total > 0 {
+                        Chart {
+                            BarMark(x: .value("Releases", counts.withPoster), y: .value("Répartition", "Posters"))
+                                .foregroundStyle(by: .value("État", "Avec poster"))
+                            BarMark(x: .value("Releases", counts.missing), y: .value("Répartition", "Posters"))
+                                .foregroundStyle(by: .value("État", "Sans poster"))
+                        }
+                        .chartForegroundStyleScale(["Avec poster": Color.blue, "Sans poster": Color.orange])
+                        .chartXAxis(.hidden)
+                        .chartYAxis(.hidden)
+                        .frame(height: 80)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Répartition des posters")
+                        .accessibilityValue("\(counts.withPoster) avec poster, \(counts.missing) sans poster")
+                    } else {
+                        Text(counts?.total == 0 ? "Aucune release enregistrée." : "Répartition indisponible.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Section {
+                    number("Manquants pouvant être retentés", current?.posters?.missingActionable)
+                    LabeledContent("Dernier changement de poster ou synchronisation") {
+                        if let timestamp = current?.posters?.lastChangeTs, timestamp > 0,
+                           Double(timestamp) <= Date.distantFuture.timeIntervalSince1970 {
+                            Text(Date(timeIntervalSince1970: Double(timestamp)),
+                                 format: .dateTime.day().month().year().hour().minute().second())
+                        } else {
+                            Text("Indisponible")
+                        }
+                    }
+                } header: {
+                    Text("État des posters")
+                } footer: {
+                    Text("Les nouvelles tentatives dépendent des délais du serveur. La date renvoyée est la plus récente entre le changement lié aux posters et la synchronisation ; ce n’est pas la date d’actualisation de cette page.")
+                }
+                Section {
+                    NavigationLink {
+                        FeedarrMissingPostersView(manager: manager, stats: model, days: days)
+                    } label: {
+                        LabeledContent("Releases sans poster", value: missing.map { $0.formatted() } ?? "Indisponible")
+                    }
+                }
+                if current?.isLoading == true {
+                    Section { ProgressView("Actualisation…") }
+                }
+                let failures = ["posters", "summary", "feedarr-\(days)", "releases"].compactMap { key in
+                    current?.errors[key].map { (key, $0) }
+                }
+                if !failures.isEmpty {
+                    Section("Données indisponibles ou non actualisées") {
+                        ForEach(failures, id: \.0) { key, message in
+                            Text(message).foregroundStyle(.secondary)
+                        }
+                        Text("Les données déjà reçues restent affichées. Tirez pour actualiser ; les limites du serveur sont respectées.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Posters")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: manager.configurationRevision) {
+            await model.load(days: days, includePosters: true)
+        }
+        .refreshable { await model.load(days: days, force: true, includePosters: true) }
+        .onDisappear { model.cancel() }
+    }
+
+    private func number(_ title: String, _ value: Int?) -> some View {
+        LabeledContent(title, value: value.flatMap { $0 >= 0 ? $0.formatted() : nil } ?? "Indisponible")
     }
 }

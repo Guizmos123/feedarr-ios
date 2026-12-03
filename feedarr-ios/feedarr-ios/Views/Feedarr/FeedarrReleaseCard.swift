@@ -30,32 +30,19 @@ struct FeedarrReleaseCard: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: showsInformation ? 8 : 0) {
-            FeedarrPosterView(release: release, service: posterService)
+            FeedarrPosterView(release: release, service: posterService, cornerRadius: 10)
                 .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
 
             if showsInformation {
                 VStack(alignment: .leading, spacing: 2) {
-                    Group {
-                        if let titleLineLimit {
-                            Text(title)
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(titleLineLimit)
-                        } else if reduceMotion {
-                            Text(title)
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(1)
-                        } else {
-                            Text(title)
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(2)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .clipped()
-                    .allowsHitTesting(false)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(title)
+                    Text(title)
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(titleLineLimit ?? (reduceMotion ? 1 : 2), reservesSpace: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .clipped()
+                        .allowsHitTesting(false)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(title)
 
                     Text(secondary)
                         .font(.caption)

@@ -48,6 +48,8 @@ final class FeedarrReleasesModel {
     /// Insertion boundary only; metrics and categories can still change between pages.
     private(set) var snapshotMaxId: Int64?
     private(set) var failure: FeedarrReleasesFailure?
+    /// Safe typed diagnostics for the missing-posters screen; never expose a server body or URL.
+    private(set) var failureDetail: String?
     /// Changes only when replacing the catalogue, never when changing segments or appending.
     private(set) var catalogGeneration = UUID()
     private(set) var searchText = ""
@@ -58,6 +60,7 @@ final class FeedarrReleasesModel {
 
     @ObservationIgnored private let sources: FeedarrSourcesManager
     @ObservationIgnored private let loadPage: LoadPage
+    @ObservationIgnored private var catalogueRevision: UUID
     @ObservationIgnored private var revision: UUID
     @ObservationIgnored private var visible = false
     @ObservationIgnored private var requestID = UUID()
@@ -75,11 +78,12 @@ final class FeedarrReleasesModel {
         self.loadPage = loadPage
         self.debounce = debounce
         revision = sources.configurationRevision
+        catalogueRevision = sources.catalogueRevision
         observeConfiguration()
     }
 
     /// Hide old-server data immediately, before the observation callback reloads.
-    var isCurrentConfiguration: Bool { revision == sources.configurationRevision }
+    var isCurrentConfiguration: Bool { revision == sources.configurationRevision && catalogueRevision == sources.catalogueRevision }
 
     var isLoading: Bool { isLoadingInitial || isLoadingNextPage }
     var isEmpty: Bool { hasLoadedInitial && items.isEmpty }
@@ -187,6 +191,7 @@ final class FeedarrReleasesModel {
         let sort = selectedSort
         let category = selectedCategory
         failure = nil
+        failureDetail = nil
         failedRequest = nil
         isLoadingInitial = request.cursor == nil
         isLoadingNextPage = request.cursor != nil
@@ -201,6 +206,7 @@ final class FeedarrReleasesModel {
                     guard let next, !next.isEmpty,
                           request.cursor == nil || (next != request.cursor && !self.consumedCursors.contains(next)) else {
                         self.failure = .invalidResponse
+                        self.failureDetail = "Pagination invalide : le serveur annonce une suite sans nouveau curseur utilisable."
                         self.failedRequest = request
                         return
                     }
@@ -224,12 +230,50 @@ final class FeedarrReleasesModel {
                 self.finishLoading()
                 if !Task.isCancelled && !(error is CancellationError) && (error as? FeedarrAPIError) != .cancelled {
                     self.failure = FeedarrReleasesFailure(error)
+                    self.failureDetail = Self.detail(for: error)
                     self.failedRequest = request
                 }
             }
         }
         requestTask = task
         return task
+    }
+
+    private static func detail(for error: Error) -> String {
+        switch error {
+        case FeedarrAPIError.transport(let cause):
+            switch cause {
+            case .responseTooLarge(let maximumBytes):
+                return "Réponse trop volumineuse : limite de \(maximumBytes.formatted()) octets dépassée."
+            case .redirectForbidden:
+                return "Redirection refusée : vérifiez le proxy et l’adresse du serveur Feedarr."
+            case .invalidTLS:
+                return "Certificat TLS refusé : vérifiez le certificat du serveur Feedarr."
+            case .invalidURL:
+                return "Adresse du serveur invalide."
+            case .incompleteCredentials, .insecureBasicAuth, .unauthorized, .forbidden:
+                return "Authentification invalide ; Basic Auth nécessite HTTPS."
+            case .invalidHTTPResponse:
+                return "La réponse reçue n’est pas une réponse HTTP valide."
+            default:
+                return cause.localizedDescription
+            }
+        case FeedarrAPIError.http(let cause, _):
+            // Error descriptions are generated locally; ProblemDetails can contain sensitive diagnostics.
+            return cause.localizedDescription
+        case FeedarrAPIError.obsoleteResponse:
+            return "Réponse obsolète : la configuration ou les identifiants ont changé pendant la requête."
+        case FeedarrAPIError.invalidJSON:
+            return "Le JSON reçu ne correspond pas au contrat releases (items, pagination et query)."
+        case FeedarrAPIError.credentialsMissing, FeedarrAPIError.credentialsUnavailable:
+            return "Les identifiants Keychain du serveur sont absents ou inaccessibles."
+        case FeedarrAPIError.configurationUnavailable, FeedarrAPIError.sourceNotConfigured:
+            return "La configuration du serveur sélectionné est indisponible."
+        case FeedarrAPIError.cancelled, is CancellationError:
+            return "Chargement annulé."
+        default:
+            return "Erreur de chargement non reconnue ; aucune réponse valide n’a été confirmée."
+        }
     }
 
     private func accepts(_ token: UUID, configuration: UUID) -> Bool {
@@ -250,8 +294,9 @@ final class FeedarrReleasesModel {
     }
 
     private func synchronizeConfiguration(reload: Bool = true) {
-        guard revision != sources.configurationRevision else { return }
+        guard revision != sources.configurationRevision || catalogueRevision != sources.catalogueRevision else { return }
         revision = sources.configurationRevision
+        catalogueRevision = sources.catalogueRevision
         cancelRequest()
         resetCatalogue()
         if reload { loadIfNeeded() }
@@ -266,12 +311,16 @@ final class FeedarrReleasesModel {
         nextCursor = nil
         snapshotMaxId = nil
         failure = nil
+        failureDetail = nil
         failedRequest = nil
         catalogGeneration = UUID()
     }
 
     private func observeConfiguration() {
-        withObservationTracking { _ = sources.configurationRevision } onChange: { [weak self] in
+        withObservationTracking {
+            _ = sources.configurationRevision
+            _ = sources.catalogueRevision
+        } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.synchronizeConfiguration()

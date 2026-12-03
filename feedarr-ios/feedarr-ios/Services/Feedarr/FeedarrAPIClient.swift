@@ -81,13 +81,33 @@ final class FeedarrAPIClient {
 
     func releases(
         limit: Int = 50, sort: FeedarrReleasesSort = .defaultSort,
-        q: String? = nil, unifiedCategory: String? = nil, cursor: String? = nil
+        q: String? = nil, unifiedCategory: String? = nil, cursor: String? = nil, missingPoster: Bool = false
     ) async throws -> FeedarrReleasesResponse {
         var items = [URLQueryItem(name: "limit", value: String(limit)), URLQueryItem(name: "sort", value: sort.rawValue)]
+        if missingPoster { items.append(URLQueryItem(name: "missingPoster", value: "true")) }
         if let q { items.append(URLQueryItem(name: "q", value: q)) }
         if let unifiedCategory { items.append(URLQueryItem(name: "unifiedCategory", value: unifiedCategory)) }
         if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
         return try await request("releases", queryItems: items)
+    }
+
+    func searchPosters(query: String, mediaType: String) async throws -> FeedarrPosterSearch {
+        try await request("search", queryItems: [.init(name: "q", value: query), .init(name: "mediaType", value: mediaType)],
+                          pathPrefix: ["api", "posters"])
+    }
+
+    func updatePosterTitle(id: Int64, title: String, rebind: Bool) async throws -> FeedarrPosterMutation {
+        try await request(rebind ? "rename" : "title", queryItems: [], pathPrefix: ["api", "releases", String(id)],
+                          method: rebind ? "POST" : "PUT", body: JSONEncoder().encode(["title": title]))
+    }
+
+    func applyPoster(id: Int64, result: FeedarrPosterCandidate) async throws -> FeedarrPosterMutation {
+        try await request("manual", queryItems: [], pathPrefix: ["api", "posters", "release", String(id)],
+                          method: "POST", body: JSONEncoder().encode(result.payload))
+    }
+
+    func retryPoster(id: Int64) async throws -> FeedarrPosterMutation {
+        try await request("refresh", queryItems: [], pathPrefix: ["api", "posters", String(id)], method: "POST", acceptedStatuses: [200, 202])
     }
 
     func trackerSources() async throws -> [FeedarrTracker] {
@@ -96,6 +116,10 @@ final class FeedarrAPIClient {
 
     func systemStatus() async throws -> FeedarrSystemStatus {
         try await request("status", queryItems: [], pathPrefix: ["api", "system"])
+    }
+
+    func posterStats() async throws -> FeedarrPosterStats {
+        try await request("stats", queryItems: [], pathPrefix: ["api", "posters"])
     }
 
     func statsSummary() async throws -> FeedarrStatsSummary {
@@ -152,7 +176,8 @@ final class FeedarrAPIClient {
     }
 
     private func request<Response: Decodable & Sendable>(
-        _ endpoint: String, queryItems: [URLQueryItem], pathPrefix: [String] = ["api", "feed"]
+        _ endpoint: String, queryItems: [URLQueryItem], pathPrefix: [String] = ["api", "feed"],
+        method: String = "GET", body: Data? = nil, acceptedStatuses: Set<Int> = [200]
     ) async throws -> Response {
         if Task.isCancelled { throw FeedarrAPIError.cancelled }
         guard let source = sources.source else { throw FeedarrAPIError.sourceNotConfigured }
@@ -167,13 +192,17 @@ final class FeedarrAPIClient {
                 username: credentials?.username, password: credentials?.password,
                 transport: transport, timeout: timeout, maximumResponseSize: maximumResponseSize
             )
-            let (data, response) = try await http.getResponse(
-                pathComponents: pathPrefix + [endpoint], queryItems: queryItems
-            )
+            let (data, response): (Data, HTTPURLResponse)
+            if method == "GET" {
+                (data, response) = try await http.getResponse(pathComponents: pathPrefix + [endpoint], queryItems: queryItems)
+            } else {
+                (data, response) = try await http.sendResponse(pathComponents: pathPrefix + [endpoint], method: method, body: body)
+            }
             if Task.isCancelled { throw FeedarrAPIError.cancelled }
             try validateActive(source: source, credentials: credentials, revision: revision)
-            do { try http.validateStatus(response) }
-            catch let error as FeedarrHTTPError {
+            do {
+                if !acceptedStatuses.contains(response.statusCode) { try http.validateStatus(response) }
+            } catch let error as FeedarrHTTPError {
                 let problem: FeedarrAPIProblem? = try? await Self.decode(data)
                 throw FeedarrAPIError.http(error, problem: problem)
             }

@@ -46,9 +46,8 @@ struct FeedarrReleaseRow: View {
 
     private var content: some View {
         HStack(alignment: .top, spacing: 12) {
-            FeedarrPosterView(release: release, service: posterService)
+            FeedarrPosterView(release: release, service: posterService, cornerRadius: 8)
                 .frame(width: posterWidth)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: style == .compact ? 4 : 6) {
                 Text(title)
                     .font(style == .large ? .headline : .subheadline.weight(.medium))
