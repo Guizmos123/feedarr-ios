@@ -47,7 +47,7 @@ struct FeedarrReleaseDetailSheet: View {
     @State private var downloadToken = UUID()
     @State private var torrentExport: FeedarrTorrentExport?
     @State private var presentedTorrentExport: FeedarrTorrentExport?
-    private var showingExport: Bool { presentedTorrentExport != nil }
+    private var showingExport: Bool { torrentExport != nil }
     @State private var magnetLink: String?
     @State private var showingMagnet = false
     @State private var downloadFailed = false
@@ -122,7 +122,7 @@ struct FeedarrReleaseDetailSheet: View {
                     .presentationDragIndicator(.visible)
             }
             .sheet(item: $presentedTorrentExport, onDismiss: cleanUpTorrent) { export in
-                FeedarrTorrentActivitySheet(export: export) { presentedTorrentExport = nil }
+                FeedarrTorrentActivitySheet(export: export, onComplete: torrentActivityCompleted)
                     .interactiveDismissDisabled()
             }
             .alert("Lien magnet", isPresented: $showingMagnet) {
@@ -159,16 +159,12 @@ struct FeedarrReleaseDetailSheet: View {
         }
         .onDisappear {
             cancelDownload()
-            if !showingExport {
-                torrentExport?.close()
-                torrentExport = nil
-            }
             externalLinkTask?.cancel()
             externalLinkTask = nil
         }
         .onChange(of: manager.configurationRevision) {
             cancelDownload()
-            torrentExport?.complete(.cancelled)
+            torrentExport?.dismissed()
             presentedTorrentExport = nil
             informationPage = nil
             externalLinkTask?.cancel()
@@ -242,8 +238,6 @@ struct FeedarrReleaseDetailSheet: View {
               informationPage == nil, externalLinkTask == nil, let serverID = manager.source?.id else {
             return
         }
-        torrentExport?.close()
-        torrentExport = nil
         let activity = FeedarrActivityStore.shared.beginDownload(serverID: serverID, release: release)
         downloadActivity = activity
         let token = UUID()
@@ -266,7 +260,8 @@ struct FeedarrReleaseDetailSheet: View {
                 case .file(let url):
                     torrentExport = try FeedarrTorrentExport(url: url) { outcome in
                         switch outcome {
-                        case .saved: activity.finish(.exportSucceeded)
+                        case .shared: activity.finish(.exportSucceeded)
+                        case .unconfirmed: activity.finish(.exportUnconfirmed)
                         case .cancelled: activity.finish(.cancelled)
                         case .failed: activity.finish(.failed)
                         }
@@ -291,17 +286,18 @@ struct FeedarrReleaseDetailSheet: View {
     }
 
     private func cleanUpTorrent() {
-        guard let torrentExport else { return }
-        // UIKit may dismiss without a completion callback (for example by dragging).
-        // Every dismissal ends this session; no fallback action remains mounted.
-        if torrentExport.outcome == nil { torrentExport.complete(.cancelled) }
-        presentedTorrentExport = nil
-        let result = torrentExport.close()
-        self.torrentExport = nil
-        if case .failed(let error) = result, isCurrent {
+        guard let export = torrentExport else { return }
+        export.dismissed()
+        torrentExport = nil
+        if case .failed(let error) = export.outcome, isCurrent {
             downloadErrorMessage = error.localizedDescription
             downloadFailed = true
         }
+    }
+
+    private func torrentActivityCompleted(id: UUID) {
+        guard torrentExport?.id == id else { return }
+        presentedTorrentExport = nil
     }
 
     private func cancelDownload() {
@@ -311,7 +307,7 @@ struct FeedarrReleaseDetailSheet: View {
         downloadTask = nil
         magnetLink = nil
         showingMagnet = false
-        // Export sessions own their file until picker dismissal. Disappearing
+        // Export sessions own their file through UIKit activity completion. Disappearing
         // from this view only cancels an in-flight HTTP download.
     }
 

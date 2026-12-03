@@ -7,7 +7,7 @@ nonisolated struct FeedarrActivityEvent: Codable, Identifiable, Sendable {
     enum Kind: String, Codable, Sendable { case releaseOpened, download }
     enum Outcome: String, Codable, Sendable {
         // An interrupted app cannot know whether an external transfer completed.
-        case unknown, exportSucceeded, failed, cancelled, magnetCopied
+        case unknown, exportSucceeded, failed, cancelled, magnetCopied, exportUnconfirmed
     }
     let id: UUID
     var date: Date
@@ -83,7 +83,9 @@ final class FeedarrActivityStore {
     fileprivate func finish(id: UUID, generation: UUID, outcome: FeedarrActivityEvent.Outcome) {
         // Clearing or purging history must not be undone by a late UIKit callback.
         guard self.generation == generation,
-              let index = events.firstIndex(where: { $0.id == id && $0.outcome == .unknown }) else { return }
+              let index = events.firstIndex(where: { $0.id == id }) else { return }
+        let previous = events[index].outcome
+        guard previous == .unknown || (previous == .exportUnconfirmed && outcome != .exportUnconfirmed) else { return }
         events[index].outcome = outcome
         events[index].date = Date()
         purge()
@@ -107,13 +109,12 @@ final class FeedarrActivityStore {
     }
 }
 
-/// One terminal outcome per user attempt, independent of view updates and repeated callbacks.
+/// Updates the existing attempt. A later UIKit result can resolve an unconfirmed export.
 @MainActor
 final class FeedarrActivityDownload {
     private let id: UUID
     private let generation: UUID
     private let store: FeedarrActivityStore
-    private var finished = false
 
     fileprivate init(id: UUID, generation: UUID, store: FeedarrActivityStore) {
         self.id = id
@@ -122,8 +123,7 @@ final class FeedarrActivityDownload {
     }
 
     func finish(_ outcome: FeedarrActivityEvent.Outcome) {
-        guard !finished, outcome != .unknown else { return }
-        finished = true
+        guard outcome != .unknown else { return }
         store.finish(id: id, generation: generation, outcome: outcome)
     }
 }

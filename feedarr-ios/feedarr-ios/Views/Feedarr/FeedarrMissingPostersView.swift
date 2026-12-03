@@ -34,8 +34,6 @@ struct FeedarrMissingPostersView: View {
                             Text(category.localizedTitle).tag(Optional(category))
                         }
                     }
-                } footer: {
-                    Text("Recherche sur le serveur parmi les releases sans poster. Les actions en file ne retirent pas les releases avant confirmation du serveur. Les compteurs peuvent refléter le cache du serveur ; tirez pour actualiser.")
                 }
                 if model.isCurrentConfiguration {
                     ForEach(model.items) { release in
@@ -136,16 +134,14 @@ struct FeedarrManualPosterView: View {
         Form {
             if entryPoint != .search {
                 Section {
-                    Text(model.release.title ?? "Sans titre").font(.subheadline).foregroundStyle(.secondary)
-                    TextField("Titre", text: $model.title, axis: .vertical)
+                    TextField("Titre original", text: $model.title, axis: .vertical)
+                    LabeledContent("Titre nettoyé", value: model.cleanTitle ?? "Indisponible")
                     Button("Corriger le titre uniquement") { model.saveTitle(rebind: false) }
                         .disabled(!model.canSaveTitle)
                     Button("Renommer et réassocier l’entité…") { confirmingRename = true }
                         .disabled(!model.canSaveTitle)
                 } header: {
                     Text("Titre de la release")
-                } footer: {
-                    Text("Corriger met à jour le titre et ses métadonnées parsées. Renommer réassocie aussi la release à l’entité correspondant au nouveau titre, comme sur desktop.")
                 }
             }
             if entryPoint != .rename {

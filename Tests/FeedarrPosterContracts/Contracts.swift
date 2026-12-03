@@ -52,7 +52,7 @@ actor RecordingTransport: FeedarrHTTPTransport {
             check(Set(payload.keys) == ["provider", provider == "igdb" ? "igdbId" : "providerId", "posterPath"], "Provider payload keys")
             check(payload["posterPath"] as? String == row.posterUrl, "Preview fallback path")
         }
-        let release = try decoder.decode(FeedarrRelease.self, from: Data(#"{"id":7,"sourceId":1,"title":"Original","titleClean":"Original","mediaType":"movie"}"#.utf8))
+        let release = try decoder.decode(FeedarrRelease.self, from: Data(#"{"id":7,"sourceId":1,"title":"Original.2024.1080p","titleClean":"Original","mediaType":"movie"}"#.utf8))
         // The sheet receives release and identity as one value, not two independent @State updates.
         let posterSelection = FeedarrPosterSelection(release: release, source: manager.source!,
                                                      configurationRevision: manager.configurationRevision)
@@ -61,6 +61,9 @@ actor RecordingTransport: FeedarrHTTPTransport {
         let selectedModel = FeedarrManualPosterModel(release: release, manager: manager, api: api,
                                                      selection: posterSelection) {}
         check(selectedModel.isCurrent && selectedModel.canSaveTitle && selectedModel.canSearch, "Fresh sheet permits poster actions")
+        check(selectedModel.title == "Original.2024.1080p" && selectedModel.cleanTitle == "Original" &&
+              selectedModel.query == "Original", "Original title, parsed title and search query")
+        try checkTorrentExport(release: release)
         manager.invalidateCatalogue(expectedConfiguration: manager.configurationRevision)
         check(selectedModel.isCurrent, "Catalogue refresh is not a server change")
         check(!posterSelection.matches(source: manager.source, revision: UUID()), "Revision/credential changes block sheet")
@@ -147,7 +150,7 @@ actor RecordingTransport: FeedarrHTTPTransport {
         let finalCount = await transport.requests.count
         check(obsoleteCount == finalCount, "Stale sheet cannot submit")
         // Catalogue invalidation must keep queued releases until an authoritative missing-poster page excludes them.
-        let pageWithMissing = #"{"items":[{"id":7,"sourceId":1,"title":"Original","posterUrl":null,"seen":0,"isInSonarr":null,"isInRadarr":false}],"totalCount":1,"facets":{"categories":[],"qualities":[]},"pagination":{"limit":50,"hasMore":false,"nextCursor":null,"snapshotMaxId":7},"query":{"sort":"date","direction":"desc","q":null,"sourceIds":[],"unifiedCategory":null,"seen":null,"minSeeders":null}}"#
+        let pageWithMissing = #"{"items":[{"id":7,"sourceId":1,"title":"Original.2024.1080p","titleClean":"Original","posterUrl":null,"seen":0,"isInSonarr":null,"isInRadarr":false}],"totalCount":1,"facets":{"categories":[],"qualities":[]},"pagination":{"limit":50,"hasMore":false,"nextCursor":null,"snapshotMaxId":7},"query":{"sort":"date","direction":"desc","q":null,"sourceIds":[],"unifiedCategory":null,"seen":null,"minSeeders":null}}"#
         await transport.configure(pageWithMissing)
         let list = FeedarrReleasesModel(sources: manager) { q, cursor, sort, category in
             try await api.releases(sort: sort, q: q, unifiedCategory: category?.rawValue, cursor: cursor, missingPoster: true)
@@ -155,6 +158,8 @@ actor RecordingTransport: FeedarrHTTPTransport {
         list.setVisible(true)
         await settle { list.hasLoadedInitial && !list.isLoading }
         check(list.items.map(\.id) == [7], "Missing release loaded")
+        check(list.items.first?.title == "Original.2024.1080p" && list.items.first?.titleClean == "Original",
+              "Missing-poster endpoint decodes both titles separately")
         let initialRequest = await transport.requests.last!
         check(initialRequest.url!.path == "/feedarr/api/feed/releases", "Initial missing-poster route")
         let initialQuery = URLComponents(url: initialRequest.url!, resolvingAgainstBaseURL: false)!.queryItems!
@@ -193,4 +198,49 @@ actor RecordingTransport: FeedarrHTTPTransport {
         list.setVisible(false)
         print("Poster contracts: payloads, pagination/search, title methods, authentication, duplicate submission, queued/pending and stale-server checks passed.")
     }
+    @MainActor static func checkTorrentExport(release: FeedarrRelease) throws {
+        typealias Outcome = FeedarrTorrentExportOutcome
+        check(Outcome(activitySelected: false, completed: false, error: nil) == .cancelled, "Dismissal without activity")
+        check(Outcome(activitySelected: true, completed: false, error: nil) == .unconfirmed, "Selected extension without confirmation")
+        check(Outcome(activitySelected: true, completed: true, error: nil) == .shared, "Successful share")
+        let cancel = NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError)
+        check(Outcome(activitySelected: true, completed: false, error: cancel) == .cancelled, "Explicit cancellation")
+        let error = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError)
+        check(Outcome(activitySelected: true, completed: false, error: error) == .failed(.exportInterrupted), "Reported share error")
+
+        let suite = "feedarr.contracts.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = FeedarrActivityStore(defaults: defaults)
+        let serverID = UUID()
+        let oldAttempt = store.beginDownload(serverID: serverID, release: release)
+        oldAttempt.finish(.magnetCopied)
+        let attempt = store.beginDownload(serverID: serverID, release: release)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FeedarrTorrent-\(UUID())")
+        let url = directory.appendingPathComponent("fixture.torrent")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        try Data("d4:infod6:lengthi0e4:name1:x12:piece lengthi1e6:pieces0:ee".utf8).write(to: url)
+        var export: FeedarrTorrentExport? = try FeedarrTorrentExport(url: url) { outcome in
+            switch outcome {
+            case .unconfirmed: attempt.finish(.exportUnconfirmed)
+            case .shared: attempt.finish(.exportSucceeded)
+            case .cancelled: attempt.finish(.cancelled)
+            case .failed: attempt.finish(.failed)
+            }
+        }
+        export?.dismissed()
+        check(store.count(.exportUnconfirmed) == 1, "Dismissal alone leaves sharing unconfirmed")
+        check(FileManager.default.fileExists(atPath: url.path), "Dismissal keeps the file for UIKit")
+        check(export?.complete(.shared) == true, "Late successful completion")
+        export?.dismissed()
+        check(export?.complete(.cancelled) == false, "Duplicate completion ignored")
+        attempt.finish(.cancelled)
+        export = nil
+        check(!FileManager.default.fileExists(atPath: url.path), "File cleaned when its owner is released")
+        let reloaded = FeedarrActivityStore(defaults: defaults)
+        check(reloaded.downloadCount == 2 && reloaded.count(.exportSucceeded) == 1 &&
+              reloaded.count(.magnetCopied) == 1, "One persistent event per attempt, with legacy outcomes intact")
+        print("Torrent contracts: callback classification, late completion, file lifetime and history passed.")
+    }
+
 }

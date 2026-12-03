@@ -235,6 +235,7 @@ struct FeedarrStatsView: View {
             LabeledContent("Exports confirmés", value: activity.count(.exportSucceeded).formatted())
             LabeledContent("Échecs", value: activity.count(.failed).formatted())
             LabeledContent("Annulations", value: activity.count(.cancelled).formatted())
+            LabeledContent("Partages non confirmés", value: activity.count(.exportUnconfirmed).formatted())
             LabeledContent("Magnets copiés", value: activity.count(.magnetCopied).formatted())
             LabeledContent("Résultats inconnus / en cours", value: activity.count(.unknown).formatted())
         } header: {
@@ -394,6 +395,7 @@ private struct FeedarrActivityHistoryView: View {
         if event.kind == .releaseOpened { return "Consultation d’une fiche" }
         switch event.outcome {
         case .exportSucceeded: return "Export / partage confirmé"
+        case .exportUnconfirmed: return "Partage · finalisation non confirmée"
         case .failed: return "Téléchargement · échec"
         case .cancelled: return "Téléchargement · annulation"
         case .magnetCopied: return "Téléchargement · magnet copié"
@@ -445,8 +447,6 @@ private struct FeedarrPostersView: View {
                     }
                 } header: {
                     Text("Couverture actuelle")
-                } footer: {
-                    Text("Releases avec poster associé, indépendamment de la période choisie dans Stats. Cache mémoire : 5 minutes.")
                 }
                 Section("Répartition") {
                     if let counts, counts.total > 0 {
@@ -470,7 +470,7 @@ private struct FeedarrPostersView: View {
                 }
                 Section {
                     number("Manquants pouvant être retentés", current?.posters?.missingActionable)
-                    LabeledContent("Dernier changement de poster ou synchronisation") {
+                    LabeledContent("Dernières modifications") {
                         if let timestamp = current?.posters?.lastChangeTs, timestamp > 0,
                            Double(timestamp) <= Date.distantFuture.timeIntervalSince1970 {
                             Text(Date(timeIntervalSince1970: Double(timestamp)),
@@ -481,8 +481,6 @@ private struct FeedarrPostersView: View {
                     }
                 } header: {
                     Text("État des posters")
-                } footer: {
-                    Text("Les nouvelles tentatives dépendent des délais du serveur. La date renvoyée est la plus récente entre le changement lié aux posters et la synchronisation ; ce n’est pas la date d’actualisation de cette page.")
                 }
                 Section {
                     NavigationLink {

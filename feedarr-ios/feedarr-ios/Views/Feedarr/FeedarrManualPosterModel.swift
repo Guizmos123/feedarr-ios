@@ -8,6 +8,7 @@ final class FeedarrManualPosterModel {
     let revision: UUID
     private let selection: FeedarrPosterSelection?
     var title: String
+    private(set) var cleanTitle: String?
     var query: String
     var mediaType: String
     private(set) var results: [FeedarrPosterCandidate] = []
@@ -34,7 +35,8 @@ final class FeedarrManualPosterModel {
         self.selection = context
         revision = context?.configurationRevision ?? manager.configurationRevision
         self.api = api ?? FeedarrAPIClient(sources: manager)
-        title = release.title ?? release.titleClean ?? ""
+        title = release.title ?? ""
+        cleanTitle = release.titleClean
         query = release.titleClean ?? release.title ?? ""
         let raw = release.mediaType?.lowercased() ?? ""
         if !raw.isEmpty && raw != "unknown" { mediaType = raw }
@@ -78,6 +80,7 @@ final class FeedarrManualPosterModel {
             let value = try await self.api.updatePosterTitle(id: self.release.id, title: title, rebind: rebind)
             guard (rebind ? value.releaseId : value.id) == self.release.id else { throw FeedarrAPIError.invalidJSON }
             self.title = value.title ?? title
+            self.cleanTitle = value.titleClean
             self.query = value.titleClean ?? value.title ?? title
             if let mediaType = value.mediaType, !mediaType.isEmpty { self.mediaType = mediaType }
             self.results = []; self.hasSearched = false

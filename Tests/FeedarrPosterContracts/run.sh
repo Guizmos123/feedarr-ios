@@ -9,6 +9,9 @@ swiftc -disable-sandbox -swift-version 5 -default-isolation MainActor -module-ca
   "$poster_source_dir/Services/Feedarr/FeedarrHTTPClient.swift" \
   "$poster_source_dir/Services/Feedarr/FeedarrServerURL.swift" \
   "$poster_source_dir/Services/Feedarr/FeedarrCredentialsStore.swift" \
+  "$poster_source_dir/Services/Feedarr/FeedarrTorrentService.swift" \
+  "$poster_source_dir/Services/Feedarr/FeedarrActivityStore.swift" \
+  "$poster_source_dir/Views/Feedarr/FeedarrTorrentExportSheet.swift" \
   "$poster_source_dir/Services/Feedarr/FeedarrAPIClient.swift" \
   "$poster_source_dir/Views/Feedarr/FeedarrManualPosterModel.swift" \
   "$poster_source_dir/Views/Feedarr/FeedarrReleasesModel.swift" \

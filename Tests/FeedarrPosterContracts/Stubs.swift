@@ -12,4 +12,3 @@ nonisolated enum FeedarrSourcesManagerError: Error { case missingCredentials, un
         if expectedConfiguration == configurationRevision { catalogueRevision = UUID() }
     }
 }
-nonisolated enum FeedarrTorrentService { static let maximumBytes = 8 * 1_024 * 1_024 }

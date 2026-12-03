@@ -18,7 +18,7 @@ nonisolated enum FeedarrTorrentError: Error, LocalizedError, Equatable, Sendable
         case .invalidTorrent: "Le fichier reçu n’est pas un torrent valide."
         case .invalidMagnet: "Le lien magnet reçu est invalide."
         case .temporaryFile: "Impossible de préparer le fichier temporaire."
-        case .exportInterrupted: NSLocalizedString("feedarr.download.exportInterrupted", value: "L’export vers Fichiers s’est fermé sans confirmer l’enregistrement. Réessayez le téléchargement.", comment: "Unexpected torrent export dismissal")
+        case .exportInterrupted: "Le partage du fichier torrent a échoué."
         }
     }
 }
